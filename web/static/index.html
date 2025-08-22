@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <title>Secure Chat</title>
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body>
+    <div class="container">
+      <h1>🔒 Secure Chat Application</h1>
+
+      <div id="connectionStatus" class="disconnected">Disconnected</div>
+
+      <div id="connectForm">
+        <div class="input-group">
+          <input type="text" id="username" placeholder="Username" required />
+          <input type="text" id="roomId" placeholder="Room ID" required />
+          <input type="text" id="roomName" placeholder="Room Name" required />
+          <input
+            type="password"
+            id="password"
+            placeholder="Room Password"
+            required
+          />
+          <button onclick="connect()">Connect</button>
+        </div>
+      </div>
+
+      <div id="chatInterface" style="display: none">
+        <div id="chatBox" class="chat-box"></div>
+        <div class="input-group">
+          <input
+            type="text"
+            id="messageInput"
+            placeholder="Type your message..."
+            style="width: 70%"
+          />
+          <button onclick="sendMessage()">Send</button>
+          <button onclick="disconnect()">Disconnect</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>
