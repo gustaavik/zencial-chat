@@ -1,71 +1,115 @@
-// Client-side end-to-end encryption using Web Crypto API
-class E2EEncryption {
+// Client-side hybrid encryption using RSA + AES
+class HybridEncryption {
   constructor() {
-    this.encryptionKey = null;
+    this.keyPair = null;
+    this.publicKeyPem = null;
+    this.userPublicKeys = new Map(); // username -> public key
   }
 
-  // Derive AES-256 key from password using PBKDF2
-  async deriveKey(password, salt) {
-    const encoder = new TextEncoder();
-    const passwordKey = await crypto.subtle.importKey(
-      "raw",
-      encoder.encode(password),
-      "PBKDF2",
-      false,
-      ["deriveKey"]
-    );
+  // Generate RSA key pair
+  async generateKeyPair() {
+    try {
+      this.keyPair = await crypto.subtle.generateKey(
+        {
+          name: "RSA-OAEP",
+          modulusLength: 2048,
+          publicExponent: new Uint8Array([1, 0, 1]),
+          hash: "SHA-256",
+        },
+        true,
+        ["encrypt", "decrypt"]
+      );
 
-    return crypto.subtle.deriveKey(
-      {
-        name: "PBKDF2",
-        salt: salt,
-        iterations: 10000,
-        hash: "SHA-256",
-      },
-      passwordKey,
+      // Export public key to PEM format
+      this.publicKeyPem = await this.exportPublicKeyToPem(
+        this.keyPair.publicKey
+      );
+      return true;
+    } catch (error) {
+      console.error("Failed to generate key pair:", error);
+      return false;
+    }
+  }
+
+  // Export public key to PEM format
+  async exportPublicKeyToPem(publicKey) {
+    const exported = await crypto.subtle.exportKey("spki", publicKey);
+    const exportedAsString = String.fromCharCode.apply(
+      null,
+      new Uint8Array(exported)
+    );
+    const exportedAsBase64 = btoa(exportedAsString);
+    const pemExported = `-----BEGIN PUBLIC KEY-----\n${exportedAsBase64
+      .match(/.{1,64}/g)
+      .join("\n")}\n-----END PUBLIC KEY-----`;
+    return pemExported;
+  }
+
+  // Import public key from PEM format
+  async importPublicKeyFromPem(pemString) {
+    try {
+      const pemHeader = "-----BEGIN PUBLIC KEY-----";
+      const pemFooter = "-----END PUBLIC KEY-----";
+      const pemContents = pemString
+        .replace(pemHeader, "")
+        .replace(pemFooter, "")
+        .replace(/\s/g, "");
+      const binaryDerString = atob(pemContents);
+      const binaryDer = new Uint8Array(binaryDerString.length);
+      for (let i = 0; i < binaryDerString.length; i++) {
+        binaryDer[i] = binaryDerString.charCodeAt(i);
+      }
+
+      return await crypto.subtle.importKey(
+        "spki",
+        binaryDer.buffer,
+        {
+          name: "RSA-OAEP",
+          hash: "SHA-256",
+        },
+        false,
+        ["encrypt"]
+      );
+    } catch (error) {
+      console.error("Failed to import public key:", error);
+      return null;
+    }
+  }
+
+  // Store a user's public key
+  async addUserPublicKey(username, pemPublicKey) {
+    const publicKey = await this.importPublicKeyFromPem(pemPublicKey);
+    if (publicKey) {
+      this.userPublicKeys.set(username, publicKey);
+      console.log(`Added public key for user: ${username}`);
+    }
+  }
+
+  // Generate random AES key
+  async generateAESKey() {
+    return await crypto.subtle.generateKey(
       {
         name: "AES-CBC",
         length: 256,
       },
-      false,
+      true,
       ["encrypt", "decrypt"]
     );
   }
 
-  // Initialize encryption with room password
-  async initializeEncryption(password) {
-    // Use a fixed salt based on room password for consistency
-    // In production, you might want to exchange salts between clients
+  // Encrypt data with AES
+  async encryptWithAES(data, aesKey) {
     const encoder = new TextEncoder();
-    const saltData = encoder.encode(password + "_salt_2025");
-    const salt = await crypto.subtle
-      .digest("SHA-256", saltData)
-      .then((hash) => new Uint8Array(hash.slice(0, 16)));
-
-    this.encryptionKey = await this.deriveKey(password, salt);
-    return true;
-  }
-
-  // Encrypt message
-  async encrypt(plaintext) {
-    if (!this.encryptionKey) {
-      throw new Error("Encryption not initialized");
-    }
-
-    const encoder = new TextEncoder();
-    const data = encoder.encode(plaintext);
-
-    // Generate random IV
+    const dataBuffer = encoder.encode(data);
     const iv = crypto.getRandomValues(new Uint8Array(16));
 
-    // Encrypt
     const encrypted = await crypto.subtle.encrypt(
       {
         name: "AES-CBC",
         iv: iv,
       },
-      this.encryptionKey,
-      data
+      aesKey,
+      dataBuffer
     );
 
     // Combine IV and encrypted data
@@ -73,47 +117,152 @@ class E2EEncryption {
     combined.set(iv);
     combined.set(new Uint8Array(encrypted), iv.length);
 
-    // Convert to base64
     return btoa(String.fromCharCode(...combined));
   }
 
-  // Decrypt message
-  async decrypt(ciphertext) {
-    if (!this.encryptionKey) {
-      throw new Error("Encryption not initialized");
-    }
-
+  // Decrypt data with AES
+  async decryptWithAES(encryptedData, aesKey) {
     try {
-      // Convert from base64
       const combined = new Uint8Array(
-        atob(ciphertext)
+        atob(encryptedData)
           .split("")
           .map((char) => char.charCodeAt(0))
       );
 
-      // Extract IV and encrypted data
       const iv = combined.slice(0, 16);
       const encrypted = combined.slice(16);
 
-      // Decrypt
       const decrypted = await crypto.subtle.decrypt(
         {
           name: "AES-CBC",
           iv: iv,
         },
-        this.encryptionKey,
+        aesKey,
         encrypted
       );
 
-      // Convert back to string
       const decoder = new TextDecoder();
       return decoder.decode(decrypted);
     } catch (error) {
-      console.error("Decryption failed:", error);
+      console.error("AES decryption failed:", error);
       return "[Decryption Failed]";
     }
+  }
+
+  // Encrypt AES key with RSA public key
+  async encryptAESKeyWithRSA(aesKey, publicKey) {
+    const exported = await crypto.subtle.exportKey("raw", aesKey);
+    const encrypted = await crypto.subtle.encrypt(
+      {
+        name: "RSA-OAEP",
+      },
+      publicKey,
+      exported
+    );
+    return btoa(String.fromCharCode(...new Uint8Array(encrypted)));
+  }
+
+  // Decrypt AES key with RSA private key
+  async decryptAESKeyWithRSA(encryptedKey) {
+    try {
+      const encryptedBuffer = new Uint8Array(
+        atob(encryptedKey)
+          .split("")
+          .map((char) => char.charCodeAt(0))
+      );
+
+      const decrypted = await crypto.subtle.decrypt(
+        {
+          name: "RSA-OAEP",
+        },
+        this.keyPair.privateKey,
+        encryptedBuffer
+      );
+
+      return await crypto.subtle.importKey(
+        "raw",
+        decrypted,
+        {
+          name: "AES-CBC",
+          length: 256,
+        },
+        false,
+        ["encrypt", "decrypt"]
+      );
+    } catch (error) {
+      console.error("Failed to decrypt AES key:", error);
+      return null;
+    }
+  }
+
+  // Encrypt message for all users in the room
+  async encryptMessage(plaintext, currentUser) {
+    if (!this.keyPair) {
+      throw new Error("Key pair not generated");
+    }
+
+    // Generate random AES key for this message
+    const aesKey = await this.generateAESKey();
+
+    // Encrypt the message with AES
+    const encryptedContent = await this.encryptWithAES(plaintext, aesKey);
+
+    // Encrypt the AES key for each user (including self)
+    const encryptedKeys = {};
+
+    // Add self
+    encryptedKeys[currentUser] = await this.encryptAESKeyWithRSA(
+      aesKey,
+      this.keyPair.publicKey
+    );
+
+    // Add other users
+    for (const [username, publicKey] of this.userPublicKeys) {
+      if (username !== currentUser) {
+        encryptedKeys[username] = await this.encryptAESKeyWithRSA(
+          aesKey,
+          publicKey
+        );
+      }
+    }
+
+    return {
+      content: encryptedContent,
+      encryptedKeys: encryptedKeys,
+    };
+  }
+
+  // Decrypt message using own private key
+  async decryptMessage(encryptedContent, encryptedKeys, username) {
+    if (!this.keyPair) {
+      throw new Error("Key pair not generated");
+    }
+
+    if (!encryptedKeys[username]) {
+      console.error("No encrypted key found for current user");
+      return "[No Key Available]";
+    }
+
+    // Decrypt the AES key
+    const aesKey = await this.decryptAESKeyWithRSA(encryptedKeys[username]);
+    if (!aesKey) {
+      return "[Key Decryption Failed]";
+    }
+
+    // Decrypt the message content
+    return await this.decryptWithAES(encryptedContent, aesKey);
+  }
+
+  // Get public key in PEM format
+  getPublicKeyPem() {
+    return this.publicKeyPem;
+  }
+
+  // Check if encryption is ready
+  isReady() {
+    return this.keyPair !== null && this.publicKeyPem !== null;
   }
 }
 
 // Global encryption instance
-const e2e = new E2EEncryption();
+const hybridCrypto = new HybridEncryption();

@@ -2,74 +2,88 @@ let ws = null;
 let connected = false;
 let currentUsername = "";
 
+// Initialize encryption when page loads
+document.addEventListener("DOMContentLoaded", async function () {
+  console.log("Generating RSA key pair...");
+  const success = await hybridCrypto.generateKeyPair();
+  if (success) {
+    console.log("Key pair generated successfully");
+    document.getElementById("keyStatus").textContent = "Keys Generated ✓";
+    document.getElementById("keyStatus").className = "key-ready";
+  } else {
+    console.error("Failed to generate key pair");
+    document.getElementById("keyStatus").textContent =
+      "Key Generation Failed ✗";
+    document.getElementById("keyStatus").className = "key-error";
+  }
+
+  // Set up event listeners
+  document
+    .getElementById("messageInput")
+    .addEventListener("keypress", function (e) {
+      if (e.key === "Enter") {
+        sendMessage();
+      }
+    });
+});
+
 async function connect() {
   const username = document.getElementById("username").value;
   const roomId = document.getElementById("roomId").value;
   const roomName = document.getElementById("roomName").value;
-  const password = document.getElementById("password").value;
 
-  if (!username || !roomId || !roomName || !password) {
+  if (!username || !roomId || !roomName) {
     alert("Please fill in all fields");
     return;
   }
 
-  try {
-    // Initialize end-to-end encryption with the room password
-    addSystemMessage("🔐 Initializing encryption...");
-    await e2e.initializeEncryption(password);
-    addSystemMessage("✅ Encryption initialized successfully");
-
-    currentUsername = username;
-
-    ws = new WebSocket("ws://localhost:8080/ws");
-
-    ws.onopen = function () {
-      const connectMsg = {
-        type: "connect",
-        username: username,
-        room_id: roomId,
-        room_name: roomName,
-        password: password,
-      };
-      ws.send(JSON.stringify(connectMsg));
-    };
-
-    ws.onmessage = async function (event) {
-      const messages = event.data.split("\n");
-      for (const msgStr of messages) {
-        if (msgStr.trim()) {
-          const msg = JSON.parse(msgStr);
-          await displayMessage(msg);
-        }
-      }
-    };
-
-    ws.onclose = function () {
-      connected = false;
-      updateConnectionStatus();
-      document.getElementById("connectForm").style.display = "block";
-      document.getElementById("chatInterface").style.display = "none";
-      addSystemMessage("❌ Disconnected from server");
-    };
-
-    ws.onerror = function (error) {
-      console.error("WebSocket error:", error);
-      addSystemMessage("❌ Connection error occurred");
-    };
-
-    // Update UI
-    connected = true;
-    updateConnectionStatus();
-    document.getElementById("connectForm").style.display = "none";
-    document.getElementById("chatInterface").style.display = "block";
-
-    // Focus message input
-    document.getElementById("messageInput").focus();
-    addSystemMessage("🔗 Connected to secure chat room");
-  } catch (error) {
-    console.error("Encryption initialization failed:", error);
-    alert("Failed to initialize encryption. Please try again.");
+  if (!hybridCrypto.isReady()) {
+    alert("Encryption keys not ready. Please wait and try again.");
+    return;
   }
+
+  currentUsername = username;
+  ws = new WebSocket("ws://localhost:8080/ws");
+
+  ws.onopen = function () {
+    const connectMsg = {
+      type: "connect",
+      username: username,
+      room_id: roomId,
+      room_name: roomName,
+      public_key: hybridCrypto.getPublicKeyPem(),
+    };
+    ws.send(JSON.stringify(connectMsg));
+  };
+
+  ws.onmessage = function (event) {
+    const messages = event.data.split("\n");
+    messages.forEach((msgStr) => {
+      if (msgStr.trim()) {
+        const msg = JSON.parse(msgStr);
+        handleMessage(msg);
+      }
+    });
+  };
+
+  ws.onclose = function () {
+    connected = false;
+    updateConnectionStatus();
+    document.getElementById("connectForm").style.display = "block";
+    document.getElementById("chatInterface").style.display = "none";
+  };
+
+  ws.onerror = function (error) {
+    console.error("WebSocket error:", error);
+    addSystemMessage("Connection error occurred");
+  };
+
+  // Update UI
+  connected = true;
+  updateConnectionStatus();
+  document.getElementById("connectForm").style.display = "none";
+  document.getElementById("chatInterface").style.display = "block";
+  document.getElementById("messageInput").focus();
 }
 
 function disconnect() {
@@ -85,24 +99,54 @@ async function sendMessage() {
   if (!content || !connected) return;
 
   try {
-    // Encrypt the message on the client side
-    const encryptedContent = await e2e.encrypt(content);
+    // Encrypt message for all users in the room
+    const encrypted = await hybridCrypto.encryptMessage(
+      content,
+      currentUsername
+    );
 
     const msg = {
       type: "message",
-      content: encryptedContent,
+      content: encrypted.content,
       encrypted: true,
+      encrypted_keys: encrypted.encryptedKeys,
     };
 
     ws.send(JSON.stringify(msg));
-
-    // Display our own message immediately (decrypted)
-    displayOwnMessage(content);
-
     messageInput.value = "";
   } catch (error) {
     console.error("Failed to encrypt message:", error);
-    addSystemMessage("❌ Failed to encrypt message");
+    addSystemMessage("Failed to encrypt message");
+  }
+}
+
+async function handleMessage(msg) {
+  if (msg.type === "key_exchange") {
+    // Handle public key exchange
+    try {
+      const keyExchangeData = JSON.parse(msg.content);
+      await hybridCrypto.addUserPublicKey(
+        keyExchangeData.username,
+        keyExchangeData.public_key
+      );
+      addSystemMessage(
+        `🔑 Received public key from ${keyExchangeData.username}`
+      );
+    } catch (error) {
+      console.error("Failed to handle key exchange:", error);
+    }
+  } else if (msg.type === "message") {
+    await displayMessage(msg);
+  } else if (msg.type === "user_joined") {
+    addSystemMessage(
+      `${msg.username} joined the room [${formatTimestamp(msg.timestamp)}]`
+    );
+  } else if (msg.type === "user_left") {
+    addSystemMessage(
+      `${msg.username} left the room [${formatTimestamp(msg.timestamp)}]`
+    );
+    // Remove their public key
+    hybridCrypto.userPublicKeys.delete(msg.username);
   }
 }
 
@@ -111,55 +155,30 @@ async function displayMessage(msg) {
   const messageDiv = document.createElement("div");
   messageDiv.className = "message";
 
-  const timestamp = new Date(msg.timestamp).toLocaleTimeString();
+  const timestamp = formatTimestamp(msg.timestamp);
+  let content = msg.content;
 
-  if (msg.type === "message") {
-    // Skip our own messages since we display them immediately
-    if (msg.username === currentUsername) {
-      return;
+  // Decrypt message if it's encrypted
+  if (msg.encrypted && msg.encrypted_keys) {
+    try {
+      content = await hybridCrypto.decryptMessage(
+        msg.content,
+        msg.encrypted_keys,
+        currentUsername
+      );
+    } catch (error) {
+      console.error("Failed to decrypt message:", error);
+      content = "[Decryption Failed]";
     }
-
-    let displayContent = msg.content;
-
-    // Decrypt message if it's encrypted
-    if (msg.encrypted) {
-      try {
-        displayContent = await e2e.decrypt(msg.content);
-      } catch (error) {
-        console.error("Failed to decrypt message:", error);
-        displayContent = "[🔒 Encrypted Message - Decryption Failed]";
-      }
-    }
-
-    messageDiv.innerHTML = `<strong>${escapeHtml(
-      msg.username
-    )}</strong> [${timestamp}]: ${escapeHtml(displayContent)}`;
-  } else if (msg.type === "user_joined") {
-    messageDiv.innerHTML = `<span class="system-message">👋 ${escapeHtml(
-      msg.username
-    )} joined the room [${timestamp}]</span>`;
-    messageDiv.className += " system-message";
-  } else if (msg.type === "user_left") {
-    messageDiv.innerHTML = `<span class="system-message">👋 ${escapeHtml(
-      msg.username
-    )} left the room [${timestamp}]</span>`;
-    messageDiv.className += " system-message";
   }
 
-  chatBox.appendChild(messageDiv);
-  chatBox.scrollTop = chatBox.scrollHeight;
-}
+  // Check if this is our own message
+  const isOwnMessage = msg.username === currentUsername;
+  if (isOwnMessage) {
+    messageDiv.className += " own-message";
+  }
 
-function displayOwnMessage(content) {
-  const chatBox = document.getElementById("chatBox");
-  const messageDiv = document.createElement("div");
-  messageDiv.className = "message own-message";
-
-  const timestamp = new Date().toLocaleTimeString();
-  messageDiv.innerHTML = `<strong>${escapeHtml(
-    currentUsername
-  )}</strong> [${timestamp}]: ${escapeHtml(content)}`;
-
+  messageDiv.innerHTML = `<strong>${msg.username}</strong> [${timestamp}]: ${content}`;
   chatBox.appendChild(messageDiv);
   chatBox.scrollTop = chatBox.scrollHeight;
 }
@@ -176,27 +195,14 @@ function addSystemMessage(text) {
 function updateConnectionStatus() {
   const status = document.getElementById("connectionStatus");
   if (connected) {
-    status.textContent = "🔐 Connected & End-to-End Encrypted";
+    status.textContent = "Connected & Encrypted (RSA + AES)";
     status.className = "connected";
   } else {
-    status.textContent = "❌ Disconnected";
+    status.textContent = "Disconnected";
     status.className = "disconnected";
   }
 }
 
-function escapeHtml(text) {
-  const div = document.createElement("div");
-  div.textContent = text;
-  return div.innerHTML;
+function formatTimestamp(timestamp) {
+  return new Date(timestamp).toLocaleTimeString();
 }
-
-// Allow Enter key to send messages
-document.addEventListener("DOMContentLoaded", function () {
-  document
-    .getElementById("messageInput")
-    .addEventListener("keypress", function (e) {
-      if (e.key === "Enter") {
-        sendMessage();
-      }
-    });
-});

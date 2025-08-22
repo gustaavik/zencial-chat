@@ -12,7 +12,6 @@ import (
 type Room struct {
 	ID         string
 	Name       string
-	Password   string // Store password for room validation but not for encryption
 	Clients    map[*Client]bool
 	Broadcast  chan []byte
 	Register   chan *Client
@@ -21,11 +20,10 @@ type Room struct {
 }
 
 // NewRoom creates a new chat room
-func NewRoom(id, name, password string) *Room {
+func NewRoom(id, name string) *Room {
 	room := &Room{
 		ID:         id,
 		Name:       name,
-		Password:   password, // Password stored for access control, not encryption
 		Clients:    make(map[*Client]bool),
 		Broadcast:  make(chan []byte),
 		Register:   make(chan *Client),
@@ -48,7 +46,10 @@ func (r *Room) Run() {
 
 			log.Printf("Client %s registered to room %s (total clients: %d)", client.Username, r.ID, clientCount)
 
-			// Notify other clients about new user (system messages are not encrypted)
+			// Send current users' public keys to the new client
+			r.sendUserListToClient(client)
+
+			// Notify other clients about new user and share public key
 			joinMsg := models.Message{
 				Type:      "user_joined",
 				Content:   "",
@@ -57,8 +58,24 @@ func (r *Room) Run() {
 				Timestamp: time.Now(),
 				Encrypted: false,
 			}
-
 			r.broadcastToOthers(joinMsg, client)
+
+			// Send public key exchange message
+			keyMsg := models.KeyExchangeMessage{
+				Type:      "key_exchange",
+				Username:  client.Username,
+				PublicKey: client.PublicKey,
+				RoomID:    r.ID,
+			}
+			keyMsgBytes, _ := json.Marshal(keyMsg)
+			r.broadcastToOthers(models.Message{
+				Type:      "key_exchange",
+				Content:   string(keyMsgBytes),
+				Username:  client.Username,
+				RoomID:    r.ID,
+				Timestamp: time.Now(),
+				Encrypted: false,
+			}, client)
 
 		case client := <-r.Unregister:
 			r.mu.Lock()
@@ -70,7 +87,7 @@ func (r *Room) Run() {
 
 				log.Printf("Client %s unregistered from room %s (remaining clients: %d)", client.Username, r.ID, clientCount)
 
-				// Notify other clients about user leaving (system messages are not encrypted)
+				// Notify other clients about user leaving
 				leaveMsg := models.Message{
 					Type:      "user_left",
 					Content:   "",
@@ -86,14 +103,12 @@ func (r *Room) Run() {
 
 		case message := <-r.Broadcast:
 			log.Printf("Broadcasting message in room %s to %d clients", r.ID, len(r.Clients))
-			log.Printf("Broadcasting message: %s", string(message))
 
 			r.mu.RLock()
-			clientsSent := 0
 			for client := range r.Clients {
 				select {
 				case client.Send <- message:
-					clientsSent++
+					log.Printf("Message sent to client %s", client.Username)
 				default:
 					log.Printf("Failed to send to client %s - closing connection", client.Username)
 					close(client.Send)
@@ -101,8 +116,41 @@ func (r *Room) Run() {
 				}
 			}
 			r.mu.RUnlock()
+		}
+	}
+}
 
-			log.Printf("Message broadcasted to %d clients in room %s", clientsSent, r.ID)
+// sendUserListToClient sends the list of current users and their public keys to a newly connected client
+func (r *Room) sendUserListToClient(newClient *Client) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	for client := range r.Clients {
+		if client != newClient {
+			keyMsg := models.KeyExchangeMessage{
+				Type:      "key_exchange",
+				Username:  client.Username,
+				PublicKey: client.PublicKey,
+				RoomID:    r.ID,
+			}
+			keyMsgBytes, _ := json.Marshal(keyMsg)
+
+			msg := models.Message{
+				Type:      "key_exchange",
+				Content:   string(keyMsgBytes),
+				Username:  client.Username,
+				RoomID:    r.ID,
+				Timestamp: time.Now(),
+				Encrypted: false,
+			}
+
+			msgBytes, _ := json.Marshal(msg)
+			select {
+			case newClient.Send <- msgBytes:
+				log.Printf("Sent key exchange for %s to new client %s", client.Username, newClient.Username)
+			default:
+				log.Printf("Failed to send key exchange to new client %s", newClient.Username)
+			}
 		}
 	}
 }
@@ -113,15 +161,13 @@ func (r *Room) broadcastToOthers(msg models.Message, sender *Client) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	log.Printf("Broadcasting %s message in room %s: %s", msg.Type, r.ID, msg.Username)
-	log.Printf("Message content: %s", msg.Content)
+	log.Printf("Broadcasting %s message in room %s", msg.Type, r.ID)
 
-	sentCount := 0
 	for client := range r.Clients {
 		if client != sender {
 			select {
 			case client.Send <- msgBytes:
-				sentCount++
+				log.Printf("Sent %s message to client %s", msg.Type, client.Username)
 			default:
 				log.Printf("Failed to send %s message to client %s", msg.Type, client.Username)
 				close(client.Send)
@@ -129,6 +175,4 @@ func (r *Room) broadcastToOthers(msg models.Message, sender *Client) {
 			}
 		}
 	}
-
-	log.Printf("Sent %s message to %d other clients", msg.Type, sentCount)
 }

@@ -22,7 +22,7 @@ func (h *Hub) Run() {
 }
 
 // GetOrCreateRoom gets an existing room or creates a new one
-func (h *Hub) GetOrCreateRoom(roomID, roomName, password string) *Room {
+func (h *Hub) GetOrCreateRoom(roomID, roomName string) *Room {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
@@ -30,7 +30,7 @@ func (h *Hub) GetOrCreateRoom(roomID, roomName, password string) *Room {
 		return room
 	}
 
-	room := NewRoom(roomID, roomName, password)
+	room := NewRoom(roomID, roomName)
 	h.Rooms[roomID] = room
 	return room
 }

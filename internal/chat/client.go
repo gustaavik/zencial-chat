@@ -14,21 +14,23 @@ import (
 
 // Client represents a connected user
 type Client struct {
-	ID       string
-	Username string
-	Conn     *websocket.Conn
-	Room     *Room
-	Send     chan []byte
-	mu       sync.RWMutex
+	ID        string
+	Username  string
+	PublicKey string // RSA public key in PEM format
+	Conn      *websocket.Conn
+	Room      *Room
+	Send      chan []byte
+	mu        sync.RWMutex
 }
 
 // NewClient creates a new client
-func NewClient(username string, conn *websocket.Conn) *Client {
+func NewClient(username, publicKey string, conn *websocket.Conn) *Client {
 	return &Client{
-		ID:       generateClientID(),
-		Username: username,
-		Conn:     conn,
-		Send:     make(chan []byte, 256),
+		ID:        generateClientID(),
+		Username:  username,
+		PublicKey: publicKey,
+		Conn:      conn,
+		Send:      make(chan []byte, 256),
 	}
 }
 
@@ -46,7 +48,7 @@ func (c *Client) ReadPump() {
 		c.Conn.Close()
 	}()
 
-	c.Conn.SetReadLimit(512)
+	c.Conn.SetReadLimit(8192) // Increased for larger encrypted messages
 	c.Conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 	c.Conn.SetPongHandler(func(string) error {
 		c.Conn.SetReadDeadline(time.Now().Add(60 * time.Second))
@@ -62,19 +64,14 @@ func (c *Client) ReadPump() {
 			break
 		}
 
-		// Server no longer decrypts messages - they remain encrypted end-to-end
-		// Just set metadata and pass through the encrypted content
+		// Set message metadata
 		msg.Username = c.Username
 		msg.RoomID = c.Room.ID
 		msg.Timestamp = time.Now()
 
-		// Log that we received a message (but don't log the encrypted content for privacy)
-		if msg.Type == "message" {
-			log.Printf("Received encrypted message from %s in room %s", c.Username, c.Room.ID)
-		} else {
-			log.Printf("Received %s message from %s", msg.Type, c.Username)
-		}
+		log.Printf("Received message from %s: type=%s, encrypted=%v, content=%s", c.Username, msg.Type, msg.Encrypted, msg.Content)
 
+		// Broadcast message to room (the client-side handles encryption)
 		msgBytes, _ := json.Marshal(msg)
 		c.Room.Broadcast <- msgBytes
 	}
