@@ -1,14 +1,22 @@
 <!DOCTYPE html>
 <html>
   <head>
-    <title>Secure Chat</title>
+    <title>Secure E2E Chat</title>
     <link rel="stylesheet" href="/static/style.css" />
   </head>
   <body>
     <div class="container">
-      <h1>🔒 Secure Chat Application</h1>
+      <h1>🔐 End-to-End Encrypted Chat</h1>
+      <p class="security-notice">
+        🛡️
+        <strong
+          >Your messages are encrypted on your device before being sent.</strong
+        ><br />
+        The server cannot read your messages - only you and other room members
+        can decrypt them.
+      </p>
 
-      <div id="connectionStatus" class="disconnected">Disconnected</div>
+      <div id="connectionStatus" class="disconnected">❌ Disconnected</div>
 
       <div id="connectForm">
         <div class="input-group">
@@ -18,10 +26,16 @@
           <input
             type="password"
             id="password"
-            placeholder="Room Password"
+            placeholder="Room Password (Encryption Key)"
             required
+            title="This password is used to encrypt/decrypt messages. Share it securely with other room members."
           />
-          <button onclick="connect()">Connect</button>
+          <button onclick="connect()">🔗 Connect Securely</button>
+        </div>
+        <div class="help-text">
+          💡 <strong>Important:</strong> The room password is used as the
+          encryption key. All members must use the same password to decrypt
+          messages.
         </div>
       </div>
 
@@ -31,15 +45,20 @@
           <input
             type="text"
             id="messageInput"
-            placeholder="Type your message..."
+            placeholder="Type your encrypted message..."
             style="width: 70%"
           />
-          <button onclick="sendMessage()">Send</button>
-          <button onclick="disconnect()">Disconnect</button>
+          <button onclick="sendMessage()">🔒 Send Encrypted</button>
+          <button onclick="disconnect()">❌ Disconnect</button>
+        </div>
+        <div class="encryption-info">
+          🔐 Messages are encrypted on your device using AES-256-CBC
         </div>
       </div>
     </div>
 
+    <!-- Load crypto library first, then app -->
+    <script src="/static/crypto.js"></script>
     <script src="/static/app.js"></script>
   </body>
 </html>

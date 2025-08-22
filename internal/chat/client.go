@@ -42,7 +42,6 @@ func generateClientID() string {
 // ReadPump handles reading messages from the WebSocket
 func (c *Client) ReadPump() {
 	defer func() {
-		log.Printf("ReadPump exiting for client %s", c.Username)
 		c.Room.Unregister <- c
 		c.Conn.Close()
 	}()
@@ -63,22 +62,21 @@ func (c *Client) ReadPump() {
 			break
 		}
 
-		log.Printf("Received message from %s: Type=%s, Content=%s, Encrypted=%v",
-			c.Username, msg.Type, msg.Content, msg.Encrypted)
+		// Server no longer decrypts messages - they remain encrypted end-to-end
+		// Just set metadata and pass through the encrypted content
+		msg.Username = c.Username
+		msg.RoomID = c.Room.ID
+		msg.Timestamp = time.Now()
 
-		// For now, let's just handle plain text messages
-		// Skip decryption entirely to avoid errors
+		// Log that we received a message (but don't log the encrypted content for privacy)
 		if msg.Type == "message" {
-			msg.Username = c.Username
-			msg.RoomID = c.Room.ID
-			msg.Timestamp = time.Now()
-			msg.Encrypted = false // Keep it simple - no encryption for now
-
-			log.Printf("Broadcasting message from %s: %s", c.Username, msg.Content)
-
-			msgBytes, _ := json.Marshal(msg)
-			c.Room.Broadcast <- msgBytes
+			log.Printf("Received encrypted message from %s in room %s", c.Username, c.Room.ID)
+		} else {
+			log.Printf("Received %s message from %s", msg.Type, c.Username)
 		}
+
+		msgBytes, _ := json.Marshal(msg)
+		c.Room.Broadcast <- msgBytes
 	}
 }
 
