@@ -1,6 +1,5 @@
 let ws = null;
 let connected = false;
-let connectionAttempts = 0;
 
 function connect() {
   const username = document.getElementById("username").value;
@@ -13,14 +12,11 @@ function connect() {
     return;
   }
 
-  connectionAttempts++;
-  console.log(`Connection attempt #${connectionAttempts}`);
-  console.log("Connecting with:", { username, roomId, roomName });
-
+  console.log("Connecting...");
   ws = new WebSocket("ws://localhost:8080/ws");
 
   ws.onopen = function () {
-    console.log("WebSocket connection opened");
+    console.log("WebSocket opened");
     const connectMsg = {
       type: "connect",
       username: username,
@@ -28,75 +24,52 @@ function connect() {
       room_name: roomName,
       password: password,
     };
-    console.log("Sending connect message:", connectMsg);
     ws.send(JSON.stringify(connectMsg));
 
-    // Update UI immediately
+    // Update UI
     connected = true;
     updateConnectionStatus();
     document.getElementById("connectForm").style.display = "none";
     document.getElementById("chatInterface").style.display = "block";
     document.getElementById("messageInput").focus();
-
-    addSystemMessage("Connected to server, waiting for room confirmation...");
   };
 
   ws.onmessage = function (event) {
-    console.log("Raw message received:", event.data);
+    console.log("Received:", event.data);
 
     try {
+      // Handle multiple messages separated by newlines
       const messages = event.data.split("\n");
       messages.forEach((msgStr) => {
         if (msgStr.trim()) {
-          console.log("Processing message:", msgStr);
           const msg = JSON.parse(msgStr);
+          console.log("Parsed message:", msg);
           displayMessage(msg);
         }
       });
     } catch (error) {
-      console.error("Error processing message:", error);
-      addSystemMessage("Error processing message from server");
+      console.error("Error parsing message:", error);
     }
   };
 
   ws.onclose = function (event) {
-    console.log("WebSocket connection closed:", event);
-    console.log("Close code:", event.code);
-    console.log("Close reason:", event.reason);
-    console.log("Was clean:", event.wasClean);
-
+    console.log("WebSocket closed:", event.code, event.reason);
     connected = false;
     updateConnectionStatus();
     document.getElementById("connectForm").style.display = "block";
     document.getElementById("chatInterface").style.display = "none";
-
-    if (event.code === 1006) {
-      addSystemMessage("Connection lost unexpectedly (code 1006)");
-    } else {
-      addSystemMessage(
-        `Connection closed (code: ${event.code}, reason: ${event.reason})`
-      );
-    }
+    addSystemMessage("Disconnected from server");
   };
 
   ws.onerror = function (error) {
     console.error("WebSocket error:", error);
-    addSystemMessage("WebSocket error occurred - check console for details");
+    addSystemMessage("Connection error");
   };
-
-  // Set up a timeout to detect if connection hangs
-  setTimeout(() => {
-    if (ws.readyState === WebSocket.CONNECTING) {
-      console.warn("Connection taking longer than expected");
-      addSystemMessage("Connection taking longer than expected...");
-    }
-  }, 5000);
 }
 
 function disconnect() {
-  console.log("Manual disconnect requested");
   if (ws) {
-    ws.close(1000, "User requested disconnect");
+    ws.close();
   }
 }
 
@@ -104,33 +77,18 @@ function sendMessage() {
   const messageInput = document.getElementById("messageInput");
   const content = messageInput.value.trim();
 
-  if (!content) {
-    console.log("Empty message, not sending");
-    return;
-  }
+  if (!content || !connected) return;
 
-  if (!connected || !ws || ws.readyState !== WebSocket.OPEN) {
-    console.log("Cannot send message - not connected");
-    addSystemMessage("Cannot send message - not connected");
-    return;
-  }
-
+  // IMPORTANT: Set encrypted to false since we're sending plain text
   const msg = {
     type: "message",
     content: content,
-    encrypted: true,
+    encrypted: false, // THIS IS THE KEY FIX
   };
 
   console.log("Sending message:", msg);
-
-  try {
-    ws.send(JSON.stringify(msg));
-    messageInput.value = "";
-    console.log("Message sent successfully");
-  } catch (error) {
-    console.error("Error sending message:", error);
-    addSystemMessage("Error sending message");
-  }
+  ws.send(JSON.stringify(msg));
+  messageInput.value = "";
 }
 
 function displayMessage(msg) {
@@ -156,25 +114,33 @@ function displayMessage(msg) {
       msg.username
     )} left the room [${timestamp}]</span>`;
     messageDiv.className += " system-message";
+  } else if (msg.type === "connection_confirmed") {
+    messageDiv.innerHTML = `<span class="system-message">✅ ${escapeHtml(
+      msg.content
+    )} [${timestamp}]</span>`;
+    messageDiv.className += " system-message";
   } else {
-    console.log("Unknown message type:", msg.type);
-    messageDiv.innerHTML = `<span class="system-message">Unknown message type: ${msg.type} [${timestamp}]</span>`;
+    // Handle any other message types
+    messageDiv.innerHTML = `<span class="system-message">[${
+      msg.type
+    }] ${escapeHtml(msg.content || "")} [${timestamp}]</span>`;
     messageDiv.className += " system-message";
   }
 
   chatBox.appendChild(messageDiv);
   chatBox.scrollTop = chatBox.scrollHeight;
+
+  console.log("Message added to chat");
 }
 
 function escapeHtml(text) {
+  if (!text) return "";
   const div = document.createElement("div");
   div.textContent = text;
   return div.innerHTML;
 }
 
 function addSystemMessage(text) {
-  console.log("System message:", text);
-
   const chatBox = document.getElementById("chatBox");
   const messageDiv = document.createElement("div");
   messageDiv.className = "message system-message";
@@ -185,7 +151,7 @@ function addSystemMessage(text) {
 
 function updateConnectionStatus() {
   const status = document.getElementById("connectionStatus");
-  if (connected && ws && ws.readyState === WebSocket.OPEN) {
+  if (connected) {
     status.textContent = "Connected & Encrypted";
     status.className = "connected";
   } else {
@@ -194,22 +160,8 @@ function updateConnectionStatus() {
   }
 }
 
-// Periodically check connection status
-setInterval(() => {
-  if (ws) {
-    console.log("WebSocket readyState:", ws.readyState);
-    if (connected && ws.readyState !== WebSocket.OPEN) {
-      console.log("Connection state mismatch detected");
-      connected = false;
-      updateConnectionStatus();
-    }
-  }
-}, 5000);
-
 // Allow Enter key to send messages
 document.addEventListener("DOMContentLoaded", function () {
-  console.log("DOM loaded");
-
   document
     .getElementById("messageInput")
     .addEventListener("keypress", function (e) {
@@ -217,10 +169,4 @@ document.addEventListener("DOMContentLoaded", function () {
         sendMessage();
       }
     });
-
-  // Log any unhandled errors
-  window.addEventListener("error", function (e) {
-    console.error("Unhandled error:", e.error);
-    addSystemMessage(`JavaScript error: ${e.message}`);
-  });
 });

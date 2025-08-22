@@ -48,14 +48,19 @@ func (r *Room) Run() {
 		case client := <-r.Register:
 			r.mu.Lock()
 			r.Clients[client] = true
+			clientCount := len(r.Clients)
 			r.mu.Unlock()
+
+			log.Printf("Client %s registered to room %s (total clients: %d)", client.Username, r.ID, clientCount)
 
 			// Notify other clients about new user
 			joinMsg := models.Message{
 				Type:      "user_joined",
+				Content:   "",
 				Username:  client.Username,
 				RoomID:    r.ID,
 				Timestamp: time.Now(),
+				Encrypted: false,
 			}
 
 			r.broadcastToOthers(joinMsg, client)
@@ -65,24 +70,35 @@ func (r *Room) Run() {
 			if _, ok := r.Clients[client]; ok {
 				delete(r.Clients, client)
 				close(client.Send)
-			}
-			r.mu.Unlock()
+				clientCount := len(r.Clients)
+				r.mu.Unlock()
 
-			// Notify other clients about user leaving
-			leaveMsg := models.Message{
-				Type:      "user_left",
-				Username:  client.Username,
-				RoomID:    r.ID,
-				Timestamp: time.Now(),
+				log.Printf("Client %s unregistered from room %s (remaining clients: %d)", client.Username, r.ID, clientCount)
+
+				// Notify other clients about user leaving
+				leaveMsg := models.Message{
+					Type:      "user_left",
+					Content:   "",
+					Username:  client.Username,
+					RoomID:    r.ID,
+					Timestamp: time.Now(),
+					Encrypted: false,
+				}
+				r.broadcastToOthers(leaveMsg, nil)
+			} else {
+				r.mu.Unlock()
 			}
-			r.broadcastToOthers(leaveMsg, nil)
 
 		case message := <-r.Broadcast:
+			log.Printf("Broadcasting message in room %s to %d clients", r.ID, len(r.Clients))
+
 			r.mu.RLock()
 			for client := range r.Clients {
 				select {
 				case client.Send <- message:
+					log.Printf("Message sent to client %s", client.Username)
 				default:
+					log.Printf("Failed to send to client %s - closing connection", client.Username)
 					close(client.Send)
 					delete(r.Clients, client)
 				}
@@ -98,14 +114,15 @@ func (r *Room) broadcastToOthers(msg models.Message, sender *Client) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	// log type, content and id
-	log.Printf("Broadcasting message to room %s: %s (%s)", r.ID, msg.Content, msg.Type)
+	log.Printf("Broadcasting %s message in room %s: %s", msg.Type, r.ID, msg.Username)
 
 	for client := range r.Clients {
 		if client != sender {
 			select {
 			case client.Send <- msgBytes:
+				log.Printf("Sent %s message to client %s", msg.Type, client.Username)
 			default:
+				log.Printf("Failed to send %s message to client %s", msg.Type, client.Username)
 				close(client.Send)
 				delete(r.Clients, client)
 			}
