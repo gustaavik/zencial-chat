@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Debug WebSocket Test</title>
+    <style>
+      body {
+        font-family: monospace;
+        padding: 20px;
+        background: #f5f5f5;
+      }
+      .container {
+        max-width: 800px;
+        margin: 0 auto;
+        background: white;
+        padding: 20px;
+        border-radius: 10px;
+      }
+      .log {
+        background: #f8f9fa;
+        padding: 10px;
+        border-radius: 5px;
+        margin: 10px 0;
+        height: 200px;
+        overflow-y: auto;
+        font-size: 12px;
+      }
+      button {
+        padding: 10px 20px;
+        margin: 5px;
+        border: none;
+        border-radius: 5px;
+        cursor: pointer;
+      }
+      .test-btn {
+        background: #007bff;
+        color: white;
+      }
+      .test-btn:hover {
+        background: #0056b3;
+      }
+      input {
+        padding: 8px;
+        margin: 5px;
+        border: 1px solid #ccc;
+        border-radius: 3px;
+        width: 200px;
+      }
+      .error {
+        color: #dc3545;
+      }
+      .success {
+        color: #28a745;
+      }
+      .info {
+        color: #17a2b8;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>🔧 WebSocket Debug Test for Safari</h1>
+
+      <div>
+        <h3>1. Test Web Crypto API</h3>
+        <button class="test-btn" onclick="testCrypto()">Test Crypto</button>
+        <div id="cryptoResult" class="log"></div>
+      </div>
+
+      <div>
+        <h3>2. Test Key Generation</h3>
+        <button class="test-btn" onclick="testKeyGeneration()">
+          Generate Keys
+        </button>
+        <div id="keyResult" class="log"></div>
+      </div>
+
+      <div>
+        <h3>3. Test WebSocket Connection</h3>
+        <input
+          type="text"
+          id="testUsername"
+          placeholder="Test Username"
+          value="testuser"
+        />
+        <button class="test-btn" onclick="testWebSocket()">
+          Test WebSocket
+        </button>
+        <div id="wsResult" class="log"></div>
+      </div>
+
+      <div>
+        <h3>4. Test JSON Serialization</h3>
+        <button class="test-btn" onclick="testJsonSerialization()">
+          Test JSON
+        </button>
+        <div id="jsonResult" class="log"></div>
+      </div>
+    </div>
+
+    <script>
+      function log(elementId, message, type = "info") {
+        const element = document.getElementById(elementId);
+        const timestamp = new Date().toLocaleTimeString();
+        const className =
+          type === "error" ? "error" : type === "success" ? "success" : "info";
+        element.innerHTML += `<div class="${className}">[${timestamp}] ${message}</div>`;
+        element.scrollTop = element.scrollHeight;
+      }
+
+      async function testCrypto() {
+        const resultId = "cryptoResult";
+        log(resultId, "Testing Web Crypto API...");
+
+        try {
+          if (!window.crypto || !window.crypto.subtle) {
+            log(resultId, "Web Crypto API not available!", "error");
+            return;
+          }
+
+          log(resultId, "✅ Web Crypto API available", "success");
+
+          // Test basic key generation
+          const key = await crypto.subtle.generateKey(
+            { name: "AES-GCM", length: 256 },
+            false,
+            ["encrypt", "decrypt"]
+          );
+
+          log(resultId, "✅ AES key generation works", "success");
+
+          // Test ECDH key generation
+          const ecdhKey = await crypto.subtle.generateKey(
+            { name: "ECDH", namedCurve: "P-256" },
+            false,
+            ["deriveKey"]
+          );
+
+          log(resultId, "✅ ECDH key generation works", "success");
+
+          // Test key export
+          const exported = await crypto.subtle.exportKey(
+            "raw",
+            ecdhKey.publicKey
+          );
+          log(
+            resultId,
+            `✅ Key export works, size: ${exported.byteLength} bytes`,
+            "success"
+          );
+
+          // Test array conversion
+          const array = Array.from(new Uint8Array(exported));
+          log(
+            resultId,
+            `✅ Array conversion works, length: ${array.length}`,
+            "success"
+          );
+        } catch (error) {
+          log(resultId, `❌ Crypto test failed: ${error.message}`, "error");
+          console.error("Crypto test error:", error);
+        }
+      }
+
+      async function testKeyGeneration() {
+        const resultId = "keyResult";
+        log(resultId, "Testing Signal-like key generation...");
+
+        try {
+          // Test identity key (ECDSA)
+          const identityKey = await crypto.subtle.generateKey(
+            { name: "ECDSA", namedCurve: "P-256" },
+            false,
+            ["sign", "verify"]
+          );
+          log(resultId, "✅ Identity key (ECDSA) generated", "success");
+
+          // Test prekey (ECDH)
+          const prekeyPair = await crypto.subtle.generateKey(
+            { name: "ECDH", namedCurve: "P-256" },
+            false,
+            ["deriveKey"]
+          );
+          log(resultId, "✅ Prekey (ECDH) generated", "success");
+
+          // Test key bundle creation
+          const identityPublic = await crypto.subtle.exportKey(
+            "raw",
+            identityKey.publicKey
+          );
+          const prekeyPublic = await crypto.subtle.exportKey(
+            "raw",
+            prekeyPair.publicKey
+          );
+
+          const keyBundle = {
+            identityKey: Array.from(new Uint8Array(identityPublic)),
+            prekey: {
+              id: 1,
+              publicKey: Array.from(new Uint8Array(prekeyPublic)),
+            },
+            oneTimePrekeys: {},
+          };
+
+          log(resultId, "✅ Key bundle created successfully", "success");
+          log(
+            resultId,
+            `Key bundle: ${JSON.stringify(keyBundle).substring(0, 100)}...`
+          );
+        } catch (error) {
+          log(resultId, `❌ Key generation failed: ${error.message}`, "error");
+          console.error("Key generation error:", error);
+        }
+      }
+
+      async function testWebSocket() {
+        const resultId = "wsResult";
+        const username =
+          document.getElementById("testUsername").value || "testuser";
+
+        log(resultId, "Testing WebSocket connection...");
+
+        try {
+          const ws = new WebSocket("ws://localhost:8080/ws");
+
+          ws.onopen = async function () {
+            log(resultId, "✅ WebSocket connected", "success");
+
+            // Test basic connect message (without encryption)
+            const basicMsg = {
+              type: "connect",
+              username: username,
+              room_id: "test",
+              room_name: "Test Room",
+              password: "test123",
+            };
+
+            log(resultId, "Sending basic connect message...");
+            ws.send(JSON.stringify(basicMsg));
+          };
+
+          ws.onmessage = function (event) {
+            log(resultId, `📥 Received: ${event.data}`, "success");
+          };
+
+          ws.onerror = function (error) {
+            log(resultId, `❌ WebSocket error: ${error}`, "error");
+            console.error("WebSocket error:", error);
+          };
+
+          ws.onclose = function (event) {
+            log(
+              resultId,
+              `🔌 WebSocket closed: ${event.code} - ${event.reason}`
+            );
+          };
+
+          // Close after 5 seconds
+          setTimeout(() => {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.close();
+              log(resultId, "Test completed - connection closed");
+            }
+          }, 5000);
+        } catch (error) {
+          log(resultId, `❌ WebSocket test failed: ${error.message}`, "error");
+          console.error("WebSocket test error:", error);
+        }
+      }
+
+      async function testJsonSerialization() {
+        const resultId = "jsonResult";
+        log(resultId, "Testing JSON serialization...");
+
+        try {
+          // Create test key bundle
+          const key = await crypto.subtle.generateKey(
+            { name: "ECDH", namedCurve: "P-256" },
+            false,
+            ["deriveKey"]
+          );
+
+          const exported = await crypto.subtle.exportKey("raw", key.publicKey);
+          const array = Array.from(new Uint8Array(exported));
+
+          const testBundle = {
+            identityKey: array,
+            prekey: {
+              id: 1,
+              publicKey: array,
+            },
+            oneTimePrekeys: {
+              123: array,
+            },
+          };
+
+          const serialized = JSON.stringify(testBundle);
+          log(
+            resultId,
+            `✅ Serialization successful, size: ${serialized.length} chars`,
+            "success"
+          );
+
+          const deserialized = JSON.parse(serialized);
+          log(resultId, `✅ Deserialization successful`, "success");
+
+          // Test with connect message format
+          const connectMsg = {
+            type: "connect",
+            username: "testuser",
+            room_id: "test",
+            room_name: "Test Room",
+            password: "test123",
+            publicKeyBundle: testBundle,
+          };
+
+          const connectSerialized = JSON.stringify(connectMsg);
+          log(
+            resultId,
+            `✅ Connect message serialization successful, size: ${connectSerialized.length} chars`,
+            "success"
+          );
+
+          const connectDeserialized = JSON.parse(connectSerialized);
+          log(
+            resultId,
+            `✅ Connect message deserialization successful`,
+            "success"
+          );
+
+          // Show sample of serialized data
+          log(
+            resultId,
+            `Sample data: ${connectSerialized.substring(0, 200)}...`
+          );
+        } catch (error) {
+          log(
+            resultId,
+            `❌ JSON serialization failed: ${error.message}`,
+            "error"
+          );
+          console.error("JSON serialization error:", error);
+        }
+      }
+
+      // Auto-run crypto test on load
+      window.addEventListener("load", function () {
+        testCrypto();
+      });
+    </script>
+  </body>
+</html>

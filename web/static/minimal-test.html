@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Minimal WebSocket Test</title>
+    <style>
+      body {
+        font-family: monospace;
+        padding: 20px;
+        background: #f5f5f5;
+      }
+      .container {
+        max-width: 600px;
+        margin: 0 auto;
+        background: white;
+        padding: 20px;
+        border-radius: 10px;
+      }
+      .log {
+        background: #f8f9fa;
+        padding: 10px;
+        border-radius: 5px;
+        margin: 10px 0;
+        height: 300px;
+        overflow-y: auto;
+        font-size: 12px;
+        border: 1px solid #ddd;
+      }
+      button {
+        padding: 10px 20px;
+        margin: 5px;
+        border: none;
+        border-radius: 5px;
+        cursor: pointer;
+        background: #007bff;
+        color: white;
+      }
+      button:hover {
+        background: #0056b3;
+      }
+      input {
+        padding: 8px;
+        margin: 5px;
+        border: 1px solid #ccc;
+        border-radius: 3px;
+        width: 150px;
+      }
+      .error {
+        color: #dc3545;
+      }
+      .success {
+        color: #28a745;
+      }
+      .info {
+        color: #17a2b8;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>🔧 Minimal WebSocket Test</h1>
+
+      <div>
+        <input
+          type="text"
+          id="username"
+          placeholder="Username"
+          value="testuser"
+        />
+        <input type="text" id="roomId" placeholder="Room ID" value="testroom" />
+        <button onclick="testBasicConnection()">Test Basic Connection</button>
+        <button onclick="testWithMessages()">Test With Messages</button>
+        <button onclick="clearLog()">Clear Log</button>
+      </div>
+
+      <div id="log" class="log"></div>
+
+      <div>
+        <h3>Send Test Message</h3>
+        <input
+          type="text"
+          id="messageText"
+          placeholder="Test message"
+          value="Hello World!"
+        />
+        <button onclick="sendTestMessage()">Send Message</button>
+      </div>
+    </div>
+
+    <script>
+      let ws = null;
+
+      function log(message, type = "info") {
+        const logElement = document.getElementById("log");
+        const timestamp = new Date().toLocaleTimeString();
+        const className =
+          type === "error" ? "error" : type === "success" ? "success" : "info";
+        logElement.innerHTML += `<div class="${className}">[${timestamp}] ${message}</div>`;
+        logElement.scrollTop = logElement.scrollHeight;
+      }
+
+      function clearLog() {
+        document.getElementById("log").innerHTML = "";
+      }
+
+      function testBasicConnection() {
+        const username = document.getElementById("username").value;
+        const roomId = document.getElementById("roomId").value;
+
+        log("🔄 Starting basic WebSocket test...");
+
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.close();
+        }
+
+        try {
+          ws = new WebSocket("ws://localhost:8080/ws");
+
+          ws.onopen = function () {
+            log("✅ WebSocket opened successfully", "success");
+
+            // Send minimal connect message
+            const connectMsg = {
+              type: "connect",
+              username: username,
+              room_id: roomId,
+              room_name: "Test Room",
+              password: "test123",
+              // NO publicKeyBundle - testing without encryption first
+            };
+
+            log("📤 Sending connect message...");
+            log("Message: " + JSON.stringify(connectMsg, null, 2));
+
+            ws.send(JSON.stringify(connectMsg));
+          };
+
+          ws.onmessage = function (event) {
+            log("📥 Received message: " + event.data, "success");
+
+            try {
+              const messages = event.data.split("\n");
+              messages.forEach((msgStr) => {
+                if (msgStr.trim()) {
+                  const msg = JSON.parse(msgStr);
+                  log(
+                    "📋 Parsed message: " + JSON.stringify(msg, null, 2),
+                    "info"
+                  );
+                }
+              });
+            } catch (error) {
+              log("❌ Failed to parse message: " + error.message, "error");
+            }
+          };
+
+          ws.onerror = function (error) {
+            log("❌ WebSocket error occurred", "error");
+            console.error("WebSocket error details:", error);
+          };
+
+          ws.onclose = function (event) {
+            log(
+              `🔌 WebSocket closed - Code: ${event.code}, Reason: "${event.reason}", Clean: ${event.wasClean}`
+            );
+
+            if (event.code === 1006) {
+              log("❌ Connection lost unexpectedly (code 1006)", "error");
+            } else if (event.code === 1000) {
+              log("✅ Connection closed normally", "success");
+            } else {
+              log(`⚠️ Connection closed with code ${event.code}`, "error");
+            }
+          };
+
+          // Keep connection alive for testing
+          setTimeout(() => {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              log("🔗 Connection still alive after 5 seconds", "success");
+            }
+          }, 5000);
+        } catch (error) {
+          log("❌ Failed to create WebSocket: " + error.message, "error");
+        }
+      }
+
+      function testWithMessages() {
+        testBasicConnection();
+
+        // Wait for connection, then send test messages
+        setTimeout(() => {
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            log("📤 Sending test message...");
+
+            const testMsg = {
+              type: "message",
+              content: "This is a test message",
+              encrypted: false,
+            };
+
+            ws.send(JSON.stringify(testMsg));
+            log("Message sent: " + JSON.stringify(testMsg));
+          } else {
+            log("❌ Cannot send message - WebSocket not open", "error");
+          }
+        }, 2000);
+      }
+
+      function sendTestMessage() {
+        const messageText = document.getElementById("messageText").value;
+
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+          log("❌ WebSocket not connected", "error");
+          return;
+        }
+
+        const msg = {
+          type: "message",
+          content: messageText,
+          encrypted: false,
+        };
+
+        log("📤 Sending: " + messageText);
+        ws.send(JSON.stringify(msg));
+      }
+
+      // Test network connectivity
+      function testNetworkConnectivity() {
+        log("🌐 Testing network connectivity...");
+
+        fetch("http://localhost:8080/")
+          .then((response) => {
+            if (response.ok) {
+              log("✅ HTTP server is reachable", "success");
+            } else {
+              log("⚠️ HTTP server returned: " + response.status, "error");
+            }
+          })
+          .catch((error) => {
+            log("❌ Cannot reach HTTP server: " + error.message, "error");
+          });
+      }
+
+      // Auto-test on load
+      window.addEventListener("load", function () {
+        log("🚀 Minimal WebSocket test page loaded");
+        log("🌐 Testing network connectivity first...");
+        testNetworkConnectivity();
+      });
+    </script>
+  </body>
+</html>

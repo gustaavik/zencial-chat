@@ -1,50 +1,253 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
   <head>
-    <title>Secure Chat with RSA Encryption</title>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>🔐 Signal-like Secure Chat</title>
     <link rel="stylesheet" href="/static/style.css" />
+
+    <!-- Detect HTTPS and show appropriate security info -->
+    <script>
+      // Show security status immediately
+      const isHTTPS = window.location.protocol === "https:";
+      const securityLevel = isHTTPS
+        ? "Maximum Security (HTTPS)"
+        : "Basic Security (HTTP)";
+      document.addEventListener("DOMContentLoaded", function () {
+        const securityInfo = document.getElementById("securityInfo");
+        if (securityInfo) {
+          securityInfo.innerHTML = `
+                    <div class="${
+                      isHTTPS ? "security-good" : "security-warning"
+                    }">
+                        🛡️ ${securityLevel}
+                        ${
+                          !isHTTPS
+                            ? "<br>💡 For best Safari compatibility, use HTTPS"
+                            : ""
+                        }
+                    </div>
+                `;
+        }
+      });
+    </script>
   </head>
   <body>
     <div class="container">
-      <h1>🔐 Secure Chat Application (RSA + AES)</h1>
+      <h1>🔐 Signal-like Secure Chat Application</h1>
 
-      <div id="keyStatus" class="key-status">Generating Keys...</div>
-      <div id="connectionStatus" class="disconnected">Disconnected</div>
+      <div id="securityInfo" class="security-info">
+        <!-- Security info will be populated by JavaScript -->
+      </div>
+
+      <div id="connectionStatus" class="disconnected">🔴 Disconnected</div>
 
       <div id="connectForm">
         <div class="input-group">
-          <input type="text" id="username" placeholder="Username" required />
+          <input
+            type="text"
+            id="username"
+            placeholder="Your Username"
+            required
+          />
           <input type="text" id="roomId" placeholder="Room ID" required />
           <input type="text" id="roomName" placeholder="Room Name" required />
-          <button onclick="connect()">Connect</button>
+          <input
+            type="password"
+            id="password"
+            placeholder="Room Password"
+            required
+          />
+          <button onclick="connect()">🚀 Connect Securely</button>
         </div>
-        <div class="encryption-info">
-          <p><strong>🔒 Encryption Info:</strong></p>
-          <ul>
-            <li>Each user generates their own RSA key pair</li>
-            <li>Messages are encrypted with AES-256</li>
-            <li>AES keys are encrypted with RSA for each recipient</li>
-            <li>End-to-end encryption - server cannot read messages</li>
-          </ul>
+
+        <div class="security-info">
+          <p
+            style="
+              text-align: center;
+              color: #6c757d;
+              font-size: 0.9em;
+              margin-top: 15px;
+            "
+          >
+            <strong>🔒 End-to-End Encryption:</strong> Messages are encrypted
+            using Signal Protocol with perfect forward secrecy
+          </p>
+
+          <!-- Safari-specific instructions -->
+          <div
+            id="safariInstructions"
+            style="
+              display: none;
+              background: #fff3cd;
+              padding: 10px;
+              border-radius: 5px;
+              margin-top: 10px;
+              border: 1px solid #ffeaa7;
+            "
+          >
+            <strong>🍎 Safari Users:</strong>
+            <ul style="margin: 5px 0; padding-left: 20px; font-size: 0.85em">
+              <li>
+                If using HTTPS, click "Advanced" → "Proceed to localhost
+                (unsafe)" when warned about certificate
+              </li>
+              <li>
+                For best performance, make sure "Block WebSocket connections" is
+                disabled in Develop menu
+              </li>
+              <li>
+                Consider enabling "Develop" menu in Safari Preferences →
+                Advanced
+              </li>
+            </ul>
+          </div>
         </div>
       </div>
 
-      <div id="chatInterface" style="display: none">
+      <div id="chatInterface" class="main-chat" style="display: none">
         <div id="chatBox" class="chat-box"></div>
         <div class="input-group">
           <input
             type="text"
             id="messageInput"
-            placeholder="Type your message..."
-            style="width: 70%"
+            placeholder="Type your secure message..."
           />
-          <button onclick="sendMessage()">Send</button>
-          <button onclick="disconnect()">Disconnect</button>
+          <button onclick="sendMessage()">📤 Send</button>
+          <button
+            onclick="disconnect()"
+            style="background: linear-gradient(135deg, #dc3545, #c82333)"
+          >
+            🔌 Disconnect
+          </button>
+        </div>
+
+        <div
+          class="encryption-status"
+          style="text-align: center; margin-top: 10px"
+        >
+          <small style="color: #6c757d">
+            🔐 All messages are end-to-end encrypted • 🔄 Keys rotate
+            automatically
+          </small>
+        </div>
+      </div>
+
+      <div id="usersContainer" class="sidebar">
+        <h3>🌐 Connected Users</h3>
+        <div id="usersList">
+          <div style="text-align: center; color: #6c757d; font-style: italic">
+            No users connected
+          </div>
+        </div>
+
+        <div
+          style="
+            margin-top: 20px;
+            padding-top: 15px;
+            border-top: 1px solid #e9ecef;
+          "
+        >
+          <h4 style="margin: 0 0 10px 0; font-size: 0.9em; color: #6c757d">
+            Connection Info
+          </h4>
+          <div id="connectionInfo" style="font-size: 0.8em; color: #6c757d">
+            <div id="protocolInfo">
+              Protocol: <span id="currentProtocol">-</span>
+            </div>
+            <div id="websocketInfo">
+              WebSocket: <span id="currentWebSocket">-</span>
+            </div>
+          </div>
+        </div>
+
+        <div
+          style="
+            margin-top: 15px;
+            padding-top: 15px;
+            border-top: 1px solid #e9ecef;
+          "
+        >
+          <h4 style="margin: 0 0 10px 0; font-size: 0.9em; color: #6c757d">
+            Encryption Legend
+          </h4>
+          <div style="font-size: 0.8em; color: #6c757d">
+            <div style="margin: 5px 0">🔒 Secure Session</div>
+            <div style="margin: 5px 0">🔓 No Session</div>
+            <div style="margin: 5px 0">🔄 Establishing...</div>
+          </div>
         </div>
       </div>
     </div>
 
-    <script src="/static/crypto.js"></script>
+    <!-- Load encryption library first -->
+    <script src="/static/signal-encryption.js"></script>
+    <!-- Then load the main app -->
     <script src="/static/app.js"></script>
+
+    <script>
+      // Detect Safari and show instructions
+      const isSafari = /^((?!chrome|android).)*safari/i.test(
+        navigator.userAgent
+      );
+      if (isSafari) {
+        document.addEventListener("DOMContentLoaded", function () {
+          const safariInstructions =
+            document.getElementById("safariInstructions");
+          if (safariInstructions) {
+            safariInstructions.style.display = "block";
+          }
+        });
+      }
+
+      // Update connection info
+      document.addEventListener("DOMContentLoaded", function () {
+        const currentProtocol = document.getElementById("currentProtocol");
+        const currentWebSocket = document.getElementById("currentWebSocket");
+
+        if (currentProtocol) {
+          currentProtocol.textContent = window.location.protocol
+            .replace(":", "")
+            .toUpperCase();
+        }
+
+        if (currentWebSocket) {
+          const wsProtocol =
+            window.location.protocol === "https:" ? "WSS" : "WS";
+          currentWebSocket.textContent = wsProtocol;
+        }
+      });
+
+      // Add some helpful console messages for developers
+      console.log(
+        "%c🔐 Signal-like E2E Encryption Active",
+        "color: #28a745; font-weight: bold; font-size: 16px;"
+      );
+      console.log(
+        `%cProtocol: ${window.location.protocol}`,
+        "color: #6c757d; font-weight: bold;"
+      );
+      console.log(
+        `%cWebSocket: ${
+          window.location.protocol === "https:"
+            ? "WSS (Secure)"
+            : "WS (Insecure)"
+        }`,
+        "color: #6c757d; font-weight: bold;"
+      );
+      console.log(
+        "%cThis chat application uses:",
+        "color: #6c757d; font-weight: bold;"
+      );
+      console.log("• X3DH Key Agreement Protocol");
+      console.log("• Double Ratchet Algorithm");
+      console.log("• Perfect Forward Secrecy");
+      console.log("• ECDH Key Exchange");
+      console.log("• AES-GCM Encryption");
+      console.log(
+        "%cYour messages are secure! 🛡️",
+        "color: #28a745; font-weight: bold;"
+      );
+    </script>
   </body>
 </html>

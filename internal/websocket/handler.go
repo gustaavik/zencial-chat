@@ -10,8 +10,8 @@ import (
 )
 
 var upgrader = websocket.Upgrader{
-	ReadBufferSize:  1024,
-	WriteBufferSize: 1024,
+	ReadBufferSize:  2048, // Increased for key exchange data
+	WriteBufferSize: 2048,
 	CheckOrigin: func(r *http.Request) bool {
 		// In production, implement proper origin checking
 		return true
@@ -31,36 +31,70 @@ func HandleWebSocket(hub *chat.Hub) http.HandlerFunc {
 		// Read initial connection message
 		var connectMsg models.ConnectMessage
 		if err := conn.ReadJSON(&connectMsg); err != nil {
-			log.Printf("Error reading connect message: %v", err)
+			log.Printf("Error reading connect message from %s: %v", r.RemoteAddr, err)
+
+			// Send error response to client
+			errorResponse := map[string]interface{}{
+				"type":  "error",
+				"error": "Failed to parse connection message: " + err.Error(),
+			}
+			conn.WriteJSON(errorResponse)
 			return
 		}
-
-		log.Printf("New WebSocket connection: %s", connectMsg.Username)
 
 		if connectMsg.Type != "connect" {
-			log.Printf("Invalid initial message type: %s", connectMsg.Type)
+			log.Printf("Invalid initial message type: %s from %s", connectMsg.Type, r.RemoteAddr)
+
+			errorResponse := map[string]interface{}{
+				"type":  "error",
+				"error": "Expected 'connect' message type, got: " + connectMsg.Type,
+			}
+			conn.WriteJSON(errorResponse)
 			return
 		}
 
-		if connectMsg.PublicKey == "" {
-			log.Printf("No public key provided by user: %s", connectMsg.Username)
+		log.Printf("New WebSocket connection: %s to room: %s from %s",
+			connectMsg.Username, connectMsg.RoomID, r.RemoteAddr)
+
+		// Validate required fields
+		if connectMsg.Username == "" || connectMsg.RoomID == "" || connectMsg.RoomName == "" {
+			log.Printf("Missing required connection fields from %s", r.RemoteAddr)
+
+			errorResponse := map[string]interface{}{
+				"type":  "error",
+				"error": "Missing required fields: username, room_id, and room_name are required",
+			}
+			conn.WriteJSON(errorResponse)
 			return
 		}
 
-		log.Printf("Connecting user: %s to room: %s with public key", connectMsg.Username, connectMsg.RoomID)
+		// Create client
+		client := chat.NewClient(connectMsg.Username, conn)
 
-		// Create client with public key
-		client := chat.NewClient(connectMsg.Username, connectMsg.PublicKey, conn)
+		// Set public key bundle if provided
+		if connectMsg.PublicKeyBundle != nil {
+			client.SetPublicKeyBundle(connectMsg.PublicKeyBundle)
+			log.Printf("✅ Client %s provided public key bundle for E2E encryption", connectMsg.Username)
+		} else {
+			log.Printf("⚠️  Client %s connected without public key bundle - E2E encryption unavailable", connectMsg.Username)
+		}
 
-		// Get or create room (no password needed)
-		room := hub.GetOrCreateRoom(connectMsg.RoomID, connectMsg.RoomName)
+		// Get or create room
+		room := hub.GetOrCreateRoom(connectMsg.RoomID, connectMsg.RoomName, connectMsg.Password)
 		client.Room = room
 
-		// Register client to room
-		room.Register <- client
+		// Log room info
+		roomInfo := room.GetRoomInfo()
+		log.Printf("📊 Room %s info: %v", connectMsg.RoomID, roomInfo)
 
-		// Start goroutines for handling client
+		// Start goroutines for handling client first
 		go client.WritePump()
 		go client.ReadPump()
+
+		// Register client to room (this will trigger broadcasts)
+		room.Register <- client
+
+		// Log successful connection
+		log.Printf("✅ Client %s successfully connected to room %s", connectMsg.Username, connectMsg.RoomID)
 	}
 }
