@@ -4,5 +4,5 @@ go 1.24.0
 
 require (
 	github.com/gorilla/websocket v1.5.3
-	golang.org/x/crypto v0.41.0
+	golang.org/x/crypto v0.45.0
 )
